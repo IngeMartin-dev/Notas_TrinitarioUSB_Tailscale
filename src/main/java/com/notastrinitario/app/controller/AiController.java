@@ -64,11 +64,7 @@ public class AiController {
                 : "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
         String model = ai != null && ai.getGeminiModel() != null && !ai.getGeminiModel().isBlank()
                 ? ai.getGeminiModel() : "gemini-3.1-flash-lite";
-        // Mismo endpoint y key, dos formas de enviarla: algunas keys (formato "AQ.")
-        // solo se aceptan en la cabecera x-goog-api-key. Si la primera falla, se prueba la otra.
-        return List.of(
-                new Provider("Gemini", url, model, key, true),
-                new Provider("Gemini (x-goog-api-key)", url, model, key, false));
+        return List.of(new Provider("Gemini", url, model, key, true));
     }
 
     private static void applyAuth(HttpURLConnection conn, Provider p) {
@@ -80,10 +76,10 @@ public class AiController {
     private static String cleanKey(String raw) {
         if (raw == null) return "";
         String k = raw.trim();
-        while (k.length() >= 2 && ((k.startsWith("\"") && k.endsWith("\""))
-                || (k.startsWith("'") && k.endsWith("'")))) {
-            k = k.substring(1, k.length() - 1).trim();
-        }
+        if (k.regionMatches(true, 0, "Bearer ", 0, 7)) k = k.substring(7);
+        // Quita comillas (simples, dobles o tipograficas) y espacios sueltos en los extremos,
+        // aunque haya quedado una sola (p. ej. copiada junto con el comando de curl).
+        k = k.replaceAll("^[\\s\"'\u2018\u2019\u201C\u201D`]+|[\\s\"'\u2018\u2019\u201C\u201D`]+$", "");
         return k;
     }
 
