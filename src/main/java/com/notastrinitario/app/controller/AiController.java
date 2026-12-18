@@ -55,16 +55,27 @@ public class AiController {
      */
     private List<Provider> providers() {
         AppProperties.Ai ai = appProperties.getAi();
-        String key = System.getenv("GEMINI_API_KEY");
-        if ((key == null || key.isBlank()) && ai != null) key = ai.getGeminiApiKey();
-        if (key == null || key.isBlank()) return List.of();
+        String key = cleanKey(System.getenv("GEMINI_API_KEY"));
+        if (key.isEmpty() && ai != null) key = cleanKey(ai.getGeminiApiKey());
+        if (key.isEmpty()) return List.of();
 
         String url = ai != null && ai.getGeminiUrl() != null && !ai.getGeminiUrl().isBlank()
                 ? ai.getGeminiUrl()
                 : "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
         String model = ai != null && ai.getGeminiModel() != null && !ai.getGeminiModel().isBlank()
                 ? ai.getGeminiModel() : "gemini-3.1-flash-lite";
-        return List.of(new Provider("Gemini", url, model, key.trim()));
+        return List.of(new Provider("Gemini", url, model, key));
+    }
+
+    /** Quita espacios, saltos de linea (CRLF de Windows) y comillas que a veces quedan en el .env. */
+    private static String cleanKey(String raw) {
+        if (raw == null) return "";
+        String k = raw.trim();
+        while (k.length() >= 2 && ((k.startsWith("\"") && k.endsWith("\""))
+                || (k.startsWith("'") && k.endsWith("'")))) {
+            k = k.substring(1, k.length() - 1).trim();
+        }
+        return k;
     }
 
     /** Se ejecuta UNA vez al arrancar y deja claro en los logs si falta la key. */
@@ -78,7 +89,14 @@ public class AiController {
             log.warn(" [IA] Define GEMINI_API_KEY=tu_key en el archivo .env");
             log.warn("========================================================================");
         } else {
-            log.info("[IA] Gemini configurado correctamente (modelo: {}).", list.get(0).model());
+            String k = list.get(0).key();
+            log.info("[IA] Gemini configurado (modelo: {}). Key: {} caracteres, empieza con \"AIza\": {}.",
+                    list.get(0).model(), k.length(), k.startsWith("AIza") ? "si" : "NO");
+            if (!k.startsWith("AIza") || k.length() < 35 || k.length() > 45 || k.matches(".*[^A-Za-z0-9_-].*")) {
+                log.warn("[IA] La key NO parece una API key de Gemini valida (deberia tener ~39 caracteres, "
+                        + "empezar con AIza y no tener espacios ni comillas). Revisa GEMINI_API_KEY en el .env "
+                        + "y que no exista una variable de entorno GEMINI_API_KEY de Windows con otro valor.");
+            }
         }
     }
 
