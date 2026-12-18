@@ -63,6 +63,16 @@ public class SecurityConfig {
                                 .sessionManagement(session -> session
                                                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                                 .authorizeHttpRequests(auth -> auth
+                                                // Las respuestas en streaming (StreamingResponseBody, p. ej. la IA)
+                                                // se terminan en un "async dispatch". En esa segunda pasada el
+                                                // JwtAuthenticationFilter no vuelve a correr (OncePerRequestFilter),
+                                                // la sesión es STATELESS y el usuario aparecía como anónimo =>
+                                                // AuthorizationDeniedException con la respuesta ya enviada.
+                                                // La petición original (REQUEST) ya fue autorizada, así que ASYNC y
+                                                // ERROR se permiten sin abrir ninguna ruta nueva.
+                                                .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC,
+                                                                jakarta.servlet.DispatcherType.ERROR)
+                                                .permitAll()
                                                 // Archivos estáticos
                                                 .requestMatchers(
                                                                 "/css/**",

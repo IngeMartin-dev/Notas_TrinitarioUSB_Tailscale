@@ -64,6 +64,19 @@ public class AppProperties {
         private String mistralModel = "codestral-2508";
         private String mistralUrl = "https://api.mistral.ai/v1/chat/completions";
 
+        // Gemini (endpoint compatible con OpenAI). Se aceptan VARIAS keys
+        // separadas por coma; si una falla se prueba la siguiente.
+        private String geminiApiKeys;
+        private String geminiModel = "gemini-2.5-flash";
+        private String geminiUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+
+        public String getGeminiApiKeys() { return geminiApiKeys; }
+        public void setGeminiApiKeys(String geminiApiKeys) { this.geminiApiKeys = geminiApiKeys; }
+        public String getGeminiModel() { return geminiModel; }
+        public void setGeminiModel(String geminiModel) { this.geminiModel = geminiModel; }
+        public String getGeminiUrl() { return geminiUrl; }
+        public void setGeminiUrl(String geminiUrl) { this.geminiUrl = geminiUrl; }
+
         public String getMistralApiKey() { return mistralApiKey; }
         public void setMistralApiKey(String mistralApiKey) { this.mistralApiKey = mistralApiKey; }
         public String getMistralModel() { return mistralModel; }

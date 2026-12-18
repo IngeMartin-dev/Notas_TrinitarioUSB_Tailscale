@@ -16,16 +16,23 @@ import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import jakarta.annotation.PostConstruct;
 
 /**
- * Proxy hacia la API de Mistral (chat/completions, compatible con el formato
- * OpenAI) para generar planes de estudio. La API key vive SOLO en el backend
- * (application.properties), de modo que el frontend nunca la ve.
+ * Proxy hacia proveedores de IA compatibles con el formato OpenAI
+ * (chat/completions) para generar planes de estudio. Usa, en este orden, todas
+ * las API keys de Gemini configuradas (GEMINI_API_KEYS=key1,key2,...) y, como
+ * ultimo respaldo, la de Mistral (MISTRAL_API_KEY). Si una key falla (invalida,
+ * sin cuota, 429, 5xx, timeout...) se prueba automaticamente la siguiente.
+ * Las keys viven SOLO en el backend, de modo que el frontend nunca las ve.
  *
  *  - POST /api/ai/study-plan-stream       → reenvía el stream SSE de Mistral
  *    (formato OpenAI: choices[0].delta.content) tal cual al frontend.
@@ -44,47 +51,77 @@ public class AiController {
         this.appProperties = appProperties;
     }
 
-    /**
-     * Se ejecuta UNA vez al arrancar la aplicación y deja bien claro en los
-     * logs si la API key de Mistral falta o quedó mal configurada, en vez de
-     * descubrirlo recién cuando un usuario intenta generar un plan de estudio.
-     * Revisa (en este orden): variable de entorno MISTRAL_API_KEY, luego la
-     * propiedad app.ai.mistral-api-key de application.properties.
-     */
-    @PostConstruct
-    public void checkAiConfigOnStartup() {
-        String key = apiKeyOrNull();
-        if (key == null || key.isBlank()) {
-            log.warn("========================================================================");
-            log.warn(" [IA] La API key de Mistral NO esta configurada.");
-            log.warn(" [IA] La generacion de planes de estudio con IA NO va a funcionar.");
-            log.warn(" [IA] Configurala con la variable de entorno MISTRAL_API_KEY");
-            log.warn(" [IA] o con la propiedad app.ai.mistral-api-key en application.properties.");
-            log.warn("========================================================================");
-        } else {
-            log.info("[IA] API key de Mistral configurada correctamente (modelo: {}).", model());
+    /** Un proveedor concreto = endpoint + modelo + una API key. */
+    private record Provider(String name, String url, String model, String key) {}
+
+    /** Agrega al set las keys de un texto separado por comas/espacios/;. */
+    private static void addKeys(Set<String> target, String raw) {
+        if (raw == null || raw.isBlank()) return;
+        for (String k : raw.split("[,;\\s]+")) {
+            String t = k.trim();
+            if (!t.isEmpty()) target.add(t);
         }
     }
 
-    /** Igual que apiKey() pero sin lanzar excepcion (para el chequeo de arranque). */
+    /**
+     * Lista ordenada de proveedores a intentar: primero cada key de Gemini
+     * (GEMINI_API_KEYS / GEMINI_API_KEY / app.ai.gemini-api-keys), despues
+     * Mistral si tiene key. Se lee en cada peticion, asi que basta con
+     * reiniciar el backend tras cambiar el .env.
+     */
+    private List<Provider> providers() {
+        AppProperties.Ai ai = appProperties.getAi();
+        List<Provider> list = new ArrayList<>();
+
+        Set<String> geminiKeys = new LinkedHashSet<>();
+        addKeys(geminiKeys, System.getenv("GEMINI_API_KEYS"));
+        addKeys(geminiKeys, System.getenv("GEMINI_API_KEY"));
+        if (ai != null) addKeys(geminiKeys, ai.getGeminiApiKeys());
+
+        String gUrl = ai != null && ai.getGeminiUrl() != null && !ai.getGeminiUrl().isBlank()
+                ? ai.getGeminiUrl()
+                : "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+        String gModel = ai != null && ai.getGeminiModel() != null && !ai.getGeminiModel().isBlank()
+                ? ai.getGeminiModel() : "gemini-2.5-flash";
+        int n = 1;
+        for (String k : geminiKeys) {
+            list.add(new Provider("Gemini #" + n++, gUrl, gModel, k));
+        }
+
+        String mKey = apiKeyOrNull();
+        if (mKey != null && !mKey.isBlank()) {
+            list.add(new Provider("Mistral", url(), model(), mKey.trim()));
+        }
+        return list;
+    }
+
+    /** Se ejecuta UNA vez al arrancar y deja claro en los logs que keys hay. */
+    @PostConstruct
+    public void checkAiConfigOnStartup() {
+        List<Provider> list = providers();
+        if (list.isEmpty()) {
+            log.warn("========================================================================");
+            log.warn(" [IA] NO hay ninguna API key configurada (Gemini ni Mistral).");
+            log.warn(" [IA] La generacion de planes de estudio con IA NO va a funcionar.");
+            log.warn(" [IA] Define GEMINI_API_KEYS=key1,key2 en el archivo .env (o MISTRAL_API_KEY).");
+            log.warn("========================================================================");
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (Provider p : list) {
+                if (sb.length() > 0) sb.append(" -> ");
+                sb.append(p.name()).append(" (").append(p.model()).append(')');
+            }
+            log.info("[IA] Orden de proveedores/keys: {}", sb);
+        }
+    }
+
+    /** Key de Mistral sin lanzar excepcion: env MISTRAL_API_KEY o app.ai.mistral-api-key. */
     private String apiKeyOrNull() {
-        // 1) Variable de entorno (recomendado: no queda commiteada en el repo).
         String envKey = System.getenv("MISTRAL_API_KEY");
         if (envKey != null && !envKey.isBlank()) {
             return envKey;
         }
-        // 2) Propiedad de application.properties (compatibilidad con la config actual).
         return appProperties.getAi() != null ? appProperties.getAi().getMistralApiKey() : null;
-    }
-
-    private String apiKey() {
-        String key = apiKeyOrNull();
-        if (key == null || key.isBlank()) {
-            throw new IllegalStateException(
-                "La API key de Mistral no esta configurada. Definila en la variable de entorno "
-                + "MISTRAL_API_KEY o en app.ai.mistral-api-key (application.properties).");
-        }
-        return key;
     }
 
     private String model() {
@@ -99,6 +136,20 @@ public class AiController {
                 && !appProperties.getAi().getMistralUrl().isBlank()
                 ? appProperties.getAi().getMistralUrl()
                 : "https://api.mistral.ai/v1/chat/completions";
+    }
+
+    /** Mensaje corto para el usuario segun el codigo HTTP del proveedor. */
+    private String userMessageForStatus(int status) {
+        if (status == 429) return "Límite de solicitudes alcanzado. Espera unos minutos e intenta de nuevo.";
+        if (status == 401 || status == 403) return "Todas las API keys de IA fallaron o son inválidas. Contacta al administrador.";
+        if (status == 503) return "Servicio de IA no disponible temporalmente. Intenta más tarde.";
+        return "Error del servicio de IA (HTTP " + status + "). Intenta de nuevo.";
+    }
+
+    private static String shorten(String s) {
+        if (s == null) return "";
+        String t = s.replaceAll("\\s+", " ").trim();
+        return t.length() > 300 ? t.substring(0, 300) + "..." : t;
     }
 
     /** Escapa un texto como literal JSON (string). */
@@ -186,10 +237,10 @@ public class AiController {
         return readJsonString(json, start + 1);
     }
 
-    /** Cuerpo OpenAI-compatible (un mensaje de usuario). */
-    private String buildRequestBody(String prompt, boolean stream, double temperature, int maxTokens) {
-        return "{\"model\":" + jsonStr(model())
-                + ",\"messages\":[{\"role\":\"user\",\"content\":" + jsonStr(prompt) + "}]"
+    /** Cuerpo OpenAI-compatible con los mensajes ya serializados (JSON array). */
+    private String buildBody(String model, String messagesJson, double temperature, int maxTokens, boolean stream) {
+        return "{\"model\":" + jsonStr(model)
+                + ",\"messages\":" + messagesJson
                 + ",\"temperature\":" + temperature
                 + ",\"max_tokens\":" + maxTokens
                 + ",\"stream\":" + stream + "}";
@@ -203,9 +254,9 @@ public class AiController {
         final int maxTokens = request.get("max_tokens") != null
                 ? Integer.parseInt(request.get("max_tokens").toString()) : 12000;
 
-        final String jsonPayload = buildRequestBody(prompt, true, temperature, maxTokens);
+        final String messagesJson = "[{\"role\":\"user\",\"content\":" + jsonStr(prompt) + "}]";
 
-        StreamingResponseBody stream = out -> forwardStream(jsonPayload, out);
+        StreamingResponseBody stream = out -> forwardStream(messagesJson, temperature, maxTokens, out);
 
         return ResponseEntity.ok()
                 // charset explícito: ayuda al navegador a no confundir el
@@ -229,15 +280,13 @@ public class AiController {
                     + "donde se quedó y completa todas las secciones faltantes sin repetir el contenido ya generado. "
                     + "Termina con la frase \"PLAN DE ESTUDIO COMPLETO\".";
 
-             final String body = "{\"model\":" + jsonStr(model())
-                    + ",\"messages\":["
+            final String messagesJson = "["
                     + "{\"role\":\"system\",\"content\":"
                     + jsonStr("Eres un asistente experto en generar planes de estudio profesionales.") + "},"
                     + "{\"role\":\"user\",\"content\":" + jsonStr(partialPlan) + "},"
-                    + "{\"role\":\"user\",\"content\":" + jsonStr(followUp) + "}]"
-                    + ",\"temperature\":0.25,\"max_tokens\":16000,\"stream\":false}";
+                    + "{\"role\":\"user\",\"content\":" + jsonStr(followUp) + "}]";
 
-            String content = postNonStreaming(body);
+            String content = postNonStreaming(messagesJson, 0.25, 16000);
             response.put("content", content != null ? content : "");
             return ResponseEntity.ok(response);
         } catch (Exception e) {
@@ -262,131 +311,115 @@ public class AiController {
         }
     }
 
-    /** Reenvía el stream SSE de Mistral (formato OpenAI) al cliente, **chunk
-     *  por chunk de bytes**, sin parsear por líneas. Esto es crítico: antes
-     *  usábamos BufferedReader.readLine() y, si Mistral cerraba el stream
-     *  sin un '\n' final, el navegador recibía un Transfer-Encoding: chunked
-     *  incompleto y mostraba:
-     *      ERR_INCOMPLETE_CHUNKED_ENCODING
-     *  Además, reenviar línea por línea forzaba a que el último evento se
-     *  quedara en el buffer interno y nunca llegara al frontend.
+    /** Reenvía el stream SSE (formato OpenAI) al cliente, chunk por chunk de
+     *  bytes, probando cada proveedor/API key en orden hasta que uno responda.
      *
-     *  Ahora:
-     *   - Leemos bloques de bytes del InputStream de Mistral (NO líneas).
-     *   - Cada bloque se escribe + flush() inmediato al OutputStream del
-     *     cliente, para que Tomcat pueda emitir los chunks HTTP al navegador
-     *     sin esperar a llenar un buffer grande.
-     *   - Al terminar (EOF o error) SIEMPRE escribimos
-     *         data: [DONE]\n\n
-     *     seguido de flush(), y dejamos que el finally cierre la conexión.
-     *     Esto cierra el chunked encoding de forma limpia.
-     *
-     *  IMPORTANTE: cualquier error (API key faltante, timeout, error HTTP de
-     *  Mistral, caída de red, etc.) SIEMPRE se traduce en un evento SSE
-     *  {"error": "..."} para que el frontend lo muestre; antes, algunos de
-     *  estos casos cerraban el stream vacío sin avisar, y la IA "no generaba
-     *  nada" sin que el usuario supiera por qué. */
+     *  - Si un proveedor falla ANTES de enviar datos al cliente (HTTP != 200,
+     *    key invalida, cuota agotada, timeout de conexion, stream vacio...)
+     *    se pasa al siguiente.
+     *  - Si falla A MITAD del stream (ya se enviaron datos) no se puede
+     *    reintentar sin duplicar texto: se avisa con un evento de error.
+     *  - Siempre se termina con {"error":...} (si todo falló) y "data: [DONE]". */
     @SuppressWarnings("deprecation")
-    private void forwardStream(String jsonPayload, OutputStream out) throws IOException {
-        HttpURLConnection conn = null;
-        boolean streamOpened = false;
+    private void forwardStream(String messagesJson, double temperature, int maxTokens, OutputStream out) throws IOException {
+        List<Provider> providers = providers();
+        if (providers.isEmpty()) {
+            String msg = "No hay ninguna API key de IA configurada. Define GEMINI_API_KEYS en el .env.";
+            log.warn("[IA] {}", msg);
+            writeSseError(out, msg);
+            writeDoneMarker(out);
+            return;
+        }
+
+        String lastUserMsg = "La IA no devolvió contenido. Por favor intenta generar el plan de nuevo.";
+        long totalBytesForwarded = 0;
+
         try {
-            final String key;
-            try {
-                key = apiKey();
-            } catch (IllegalStateException e) {
-                log.warn("[IA] {}", e.getMessage());
-                writeSseError(out, e.getMessage());
-                writeDoneMarker(out);
-                return;
-            }
+            for (int idx = 0; idx < providers.size(); idx++) {
+                Provider p = providers.get(idx);
+                boolean hasNext = idx < providers.size() - 1;
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(p.url()).openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("Authorization", "Bearer " + p.key());
+                    conn.setRequestProperty("Accept", "text/event-stream");
+                    conn.setConnectTimeout(30000);
+                    conn.setReadTimeout(STREAM_READ_TIMEOUT_MS);
+                    conn.setChunkedStreamingMode(0);
 
-            URL u = new URL(url());
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Authorization", "Bearer " + key);
-            conn.setRequestProperty("Accept", "text/event-stream");
-            // Importante: NO fijar Content-Length en la request al cliente.
-            // El cliente (Tomcat) ya calcula Transfer-Encoding: chunked.
-            conn.setConnectTimeout(60000);
-            conn.setReadTimeout(STREAM_READ_TIMEOUT_MS);
-            // Buffer interno pequeño para que los chunks pequeños de Mistral
-            // lleguen rápido al navegador (evita esperas por "rellenar buffer").
-            conn.setChunkedStreamingMode(0);
-
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(jsonPayload.getBytes(StandardCharsets.UTF_8));
-                os.flush();
-            }
-
-            int status = conn.getResponseCode();
-            if (status != HttpURLConnection.HTTP_OK) {
-                String body = "";
-                try (InputStream err = conn.getErrorStream()) {
-                    body = err != null ? new String(err.readAllBytes(), StandardCharsets.UTF_8) : "";
-                } catch (Exception ignored) {}
-
-                String userMsg;
-                if (status == 429) {
-                    userMsg = "Límite de solicitudes alcanzado. Espera unos minutos e intenta de nuevo.";
-                } else if (status == 401) {
-                    userMsg = "API key inválida. Contacta al administrador.";
-                } else if (status == 503) {
-                    userMsg = "Servicio de IA no disponible temporalmente. Intenta más tarde.";
-                } else {
-                    userMsg = "Error del servicio (HTTP " + status + "). Intenta de nuevo.";
-                }
-
-                log.warn("[IA] Error de Mistral HTTP {}: {}", status, body.isBlank() ? userMsg : body);
-                writeSseError(out, userMsg);
-                writeDoneMarker(out);
-                return;
-            }
-
-            // ===== Lectura por CHUNKS de bytes (NO por líneas) =====
-            // 8 KB es un tamaño seguro: suficientemente pequeño para sentir el
-            // stream "en vivo", suficientemente grande para no fragmentar
-            // cada token. Si llega un chunk más pequeño, lo manejamos igual.
-            byte[] buf = new byte[8192];
-            int read;
-            int totalBytesForwarded = 0;
-            try (InputStream in = conn.getInputStream()) {
-                while ((read = in.read(buf)) != -1) {
-                    if (read > 0) {
-                        out.write(buf, 0, read);
-                        out.flush();
-                        totalBytesForwarded += read;
+                    String payload = buildBody(p.model(), messagesJson, temperature, maxTokens, true);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(payload.getBytes(StandardCharsets.UTF_8));
+                        os.flush();
                     }
+
+                    int status = conn.getResponseCode();
+                    if (status != HttpURLConnection.HTTP_OK) {
+                        String body = "";
+                        try (InputStream err = conn.getErrorStream()) {
+                            body = err != null ? new String(err.readAllBytes(), StandardCharsets.UTF_8) : "";
+                        } catch (Exception ignored) {}
+                        lastUserMsg = userMessageForStatus(status);
+                        log.warn("[IA] {} respondió HTTP {}: {}{}", p.name(), status, shorten(body),
+                                hasNext ? " -> probando la siguiente key/proveedor" : "");
+                        continue;
+                    }
+
+                    byte[] buf = new byte[8192];
+                    int read;
+                    try (InputStream in = conn.getInputStream()) {
+                        while ((read = in.read(buf)) != -1) {
+                            if (read > 0) {
+                                out.write(buf, 0, read);
+                                out.flush();
+                                totalBytesForwarded += read;
+                            }
+                        }
+                    }
+
+                    if (totalBytesForwarded > 0) {
+                        if (idx > 0) log.info("[IA] Respondió {} tras fallar las anteriores.", p.name());
+                        writeDoneMarker(out);
+                        return;
+                    }
+                    lastUserMsg = "La IA no devolvió contenido. Por favor intenta generar el plan de nuevo.";
+                    log.warn("[IA] {} cerró el stream sin datos{}", p.name(),
+                            hasNext ? " -> probando la siguiente key/proveedor" : "");
+                } catch (SocketTimeoutException e) {
+                    if (totalBytesForwarded > 0) {
+                        log.warn("[IA] Timeout a mitad del stream de {}.", p.name());
+                        writeSseError(out, "La IA dejó de responder a mitad del plan. Intenta de nuevo.");
+                        writeDoneMarker(out);
+                        return;
+                    }
+                    lastUserMsg = "La IA está tardando demasiado en responder. Por favor intenta de nuevo en unos minutos.";
+                    log.warn("[IA] Timeout con {}{}", p.name(), hasNext ? " -> probando la siguiente" : "");
+                } catch (IOException e) {
+                    if (totalBytesForwarded > 0) {
+                        log.warn("[IA] Se cortó el stream de {}: {}", p.name(), e.getMessage());
+                        writeSseError(out, "Se interrumpió la conexión con la IA. Intenta de nuevo.");
+                        writeDoneMarker(out);
+                        return;
+                    }
+                    lastUserMsg = "No se pudo conectar con el servicio de IA. Intenta de nuevo.";
+                    log.warn("[IA] Error de red con {}: {}{}", p.name(), e.getMessage(),
+                            hasNext ? " -> probando la siguiente" : "");
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
             }
-            streamOpened = (totalBytesForwarded > 0);
 
-            // Cierre limpio del stream: [DONE] + flush final.
-            if (streamOpened) {
-                writeDoneMarker(out);
-            } else {
-                // Mistral cerró sin mandar nada: antes quedaba vacío sin
-                // explicación. Ahora avisamos al usuario.
-                writeSseError(out, "La IA no devolvió contenido. Por favor intenta generar el plan de nuevo.");
-                writeDoneMarker(out);
-            }
-        } catch (SocketTimeoutException e) {
-            log.warn("[IA] Timeout esperando respuesta de Mistral (más de {} ms sin datos).", STREAM_READ_TIMEOUT_MS);
-            writeSseError(out, "La IA está tardando demasiado en responder. Por favor intenta de nuevo en unos minutos.");
+            // Ninguna key/proveedor funcionó.
+            writeSseError(out, lastUserMsg);
             writeDoneMarker(out);
         } catch (Exception e) {
             log.error("[IA] Error inesperado generando el plan de estudio", e);
             writeSseError(out, "Ocurrió un error inesperado generando el plan. Intenta de nuevo.");
             writeDoneMarker(out);
         } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
-            // NO cerramos 'out' explícitamente: lo maneja Spring
-            // StreamingResponseBody. Pero sí un último flush defensivo por si
-            // quedó algo en el buffer del servlet.
             try {
                 out.flush();
             } catch (IOException ignored) {
@@ -407,39 +440,57 @@ public class AiController {
         }
     }
 
-    /** Petición NO streaming a Mistral; extrae choices[0].message.content. */
+    /** Petición NO streaming; prueba cada proveedor/API key en orden y
+     *  devuelve choices[0].message.content del primero que responda. */
     @SuppressWarnings("deprecation")
-    private String postNonStreaming(String jsonPayload) throws IOException {
-        HttpURLConnection conn = null;
-        try {
-            URL u = new URL(url());
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Authorization", "Bearer " + apiKey());
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setConnectTimeout(60000);
-            conn.setReadTimeout(120000);
+    private String postNonStreaming(String messagesJson, double temperature, int maxTokens) throws IOException {
+        List<Provider> providers = providers();
+        if (providers.isEmpty()) {
+            throw new IOException("No hay ninguna API key de IA configurada. Define GEMINI_API_KEYS en el .env.");
+        }
+        String lastError = "sin respuesta";
+        for (int idx = 0; idx < providers.size(); idx++) {
+            Provider p = providers.get(idx);
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(p.url()).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Authorization", "Bearer " + p.key());
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setConnectTimeout(30000);
+                conn.setReadTimeout(120000);
 
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(jsonPayload.getBytes(StandardCharsets.UTF_8));
-                os.flush();
-            }
+                String payload = buildBody(p.model(), messagesJson, temperature, maxTokens, false);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload.getBytes(StandardCharsets.UTF_8));
+                    os.flush();
+                }
 
-            int status = conn.getResponseCode();
-            InputStream in = status == HttpURLConnection.HTTP_OK ? conn.getInputStream() : conn.getErrorStream();
-            String responseText = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                int status = conn.getResponseCode();
+                InputStream in = status == HttpURLConnection.HTTP_OK ? conn.getInputStream() : conn.getErrorStream();
+                String responseText = in != null ? new String(in.readAllBytes(), StandardCharsets.UTF_8) : "";
 
-            if (status != HttpURLConnection.HTTP_OK) {
-                throw new IOException("Mistral API error " + status + ": " + responseText);
-            }
-
-            return extractMessageContent(responseText);
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
+                if (status != HttpURLConnection.HTTP_OK) {
+                    lastError = p.name() + " HTTP " + status;
+                    log.warn("[IA] {} respondió HTTP {}: {}", p.name(), status, shorten(responseText));
+                    continue;
+                }
+                String content = extractMessageContent(responseText);
+                if (content.isBlank()) {
+                    lastError = p.name() + " devolvió contenido vacío";
+                    log.warn("[IA] {} devolvió contenido vacío", p.name());
+                    continue;
+                }
+                return content;
+            } catch (IOException e) {
+                lastError = p.name() + ": " + e.getMessage();
+                log.warn("[IA] Error de red con {}: {}", p.name(), e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         }
+        throw new IOException("Todas las API keys de IA fallaron (" + lastError + ")");
     }
 }
