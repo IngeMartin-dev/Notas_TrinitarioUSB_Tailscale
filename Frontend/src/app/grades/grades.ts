@@ -3050,7 +3050,7 @@ loadTeacherSubjectsForGradeRange() {
     this.initNotificationSound();
 
     const student = this.selectedStudentForPlan;
-    // Minimización de datos: al proveedor externo de IA (Mistral, ver
+    // Minimización de datos: al proveedor externo de IA (Gemini, ver
     // AiController en el backend) solo se le envía el primer nombre del
     // estudiante, no su apellido. El nombre completo se sigue guardando
     // en el propio backend (ver el payload de /api/grades/study-plan más
@@ -3220,7 +3220,7 @@ AHORA genera el plan completo de una sola vez.`;
 
 
 
-// Si Mistral se cuelga y no llega NINGÚN dato nuevo en este tiempo, se
+// Si Gemini se cuelga y no llega NINGÚN dato nuevo en este tiempo, se
           // corta la espera y se muestra un error en vez de dejar la rueda de
           // carga girando indefinidamente ("se demora mucho" / "no genera").
            const AI_IDLE_TIMEOUT_MS = 300000; // 5 minutos para planes complejos
@@ -3232,7 +3232,7 @@ AHORA genera el plan completo de una sola vez.`;
          };
 
 try {
-           // Generate the study plan via the backend proxy (Mistral API).
+           // Generate the study plan via the backend proxy (Gemini API).
            // The API key stays server-side; the backend returns the SSE stream.
            const url = `${this.AI_PROXY_BASE}/study-plan-stream`;
            resetIdleTimer();

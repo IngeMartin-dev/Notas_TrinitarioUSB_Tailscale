@@ -16,25 +16,19 @@ import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import jakarta.annotation.PostConstruct;
 
 /**
- * Proxy hacia proveedores de IA compatibles con el formato OpenAI
- * (chat/completions) para generar planes de estudio. Usa, en este orden, todas
- * las API keys de Gemini configuradas (GEMINI_API_KEYS=key1,key2,...) y, como
- * ultimo respaldo, la de Mistral (MISTRAL_API_KEY). Si una key falla (invalida,
- * sin cuota, 429, 5xx, timeout...) se prueba automaticamente la siguiente.
- * Las keys viven SOLO en el backend, de modo que el frontend nunca las ve.
+ * Proxy hacia la API de Gemini (endpoint compatible con OpenAI, chat/completions)
+ * para generar planes de estudio. La API key vive SOLO en el backend (.env),
+ * de modo que el frontend nunca la ve.
  *
- *  - POST /api/ai/study-plan-stream       → reenvía el stream SSE de Mistral
+ *  - POST /api/ai/study-plan-stream       → reenvía el stream SSE de Gemini
  *    (formato OpenAI: choices[0].delta.content) tal cual al frontend.
  *  - POST /api/ai/study-plan-continuation → petición NO streaming; devuelve
  *    JSON {"content": "..."} con la continuación del plan.
@@ -51,97 +45,48 @@ public class AiController {
         this.appProperties = appProperties;
     }
 
-    /** Un proveedor concreto = endpoint + modelo + una API key. */
+    /** Endpoint + modelo + API key de Gemini. */
     private record Provider(String name, String url, String model, String key) {}
 
-    /** Agrega al set las keys de un texto separado por comas/espacios/;. */
-    private static void addKeys(Set<String> target, String raw) {
-        if (raw == null || raw.isBlank()) return;
-        for (String k : raw.split("[,;\\s]+")) {
-            String t = k.trim();
-            if (!t.isEmpty()) target.add(t);
-        }
-    }
-
     /**
-     * Lista ordenada de proveedores a intentar: primero cada key de Gemini
-     * (GEMINI_API_KEYS / GEMINI_API_KEY / app.ai.gemini-api-keys), despues
-     * Mistral si tiene key. Se lee en cada peticion, asi que basta con
-     * reiniciar el backend tras cambiar el .env.
+     * Devuelve el proveedor Gemini (lista vacia si no hay key). La key se lee de
+     * la variable de entorno GEMINI_API_KEY o de app.ai.gemini-api-key (que a
+     * su vez sale del archivo .env). Se lee en cada peticion.
      */
     private List<Provider> providers() {
         AppProperties.Ai ai = appProperties.getAi();
-        List<Provider> list = new ArrayList<>();
+        String key = System.getenv("GEMINI_API_KEY");
+        if ((key == null || key.isBlank()) && ai != null) key = ai.getGeminiApiKey();
+        if (key == null || key.isBlank()) return List.of();
 
-        Set<String> geminiKeys = new LinkedHashSet<>();
-        addKeys(geminiKeys, System.getenv("GEMINI_API_KEYS"));
-        addKeys(geminiKeys, System.getenv("GEMINI_API_KEY"));
-        if (ai != null) addKeys(geminiKeys, ai.getGeminiApiKeys());
-
-        String gUrl = ai != null && ai.getGeminiUrl() != null && !ai.getGeminiUrl().isBlank()
+        String url = ai != null && ai.getGeminiUrl() != null && !ai.getGeminiUrl().isBlank()
                 ? ai.getGeminiUrl()
                 : "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-        String gModel = ai != null && ai.getGeminiModel() != null && !ai.getGeminiModel().isBlank()
+        String model = ai != null && ai.getGeminiModel() != null && !ai.getGeminiModel().isBlank()
                 ? ai.getGeminiModel() : "gemini-3.1-flash-lite";
-        int n = 1;
-        for (String k : geminiKeys) {
-            list.add(new Provider("Gemini #" + n++, gUrl, gModel, k));
-        }
-
-        String mKey = apiKeyOrNull();
-        if (mKey != null && !mKey.isBlank()) {
-            list.add(new Provider("Mistral", url(), model(), mKey.trim()));
-        }
-        return list;
+        return List.of(new Provider("Gemini", url, model, key.trim()));
     }
 
-    /** Se ejecuta UNA vez al arrancar y deja claro en los logs que keys hay. */
+    /** Se ejecuta UNA vez al arrancar y deja claro en los logs si falta la key. */
     @PostConstruct
     public void checkAiConfigOnStartup() {
         List<Provider> list = providers();
         if (list.isEmpty()) {
             log.warn("========================================================================");
-            log.warn(" [IA] NO hay ninguna API key configurada (Gemini ni Mistral).");
+            log.warn(" [IA] La API key de Gemini NO esta configurada.");
             log.warn(" [IA] La generacion de planes de estudio con IA NO va a funcionar.");
-            log.warn(" [IA] Define GEMINI_API_KEYS=key1,key2 en el archivo .env (o MISTRAL_API_KEY).");
+            log.warn(" [IA] Define GEMINI_API_KEY=tu_key en el archivo .env");
             log.warn("========================================================================");
         } else {
-            StringBuilder sb = new StringBuilder();
-            for (Provider p : list) {
-                if (sb.length() > 0) sb.append(" -> ");
-                sb.append(p.name()).append(" (").append(p.model()).append(')');
-            }
-            log.info("[IA] Orden de proveedores/keys: {}", sb);
+            log.info("[IA] Gemini configurado correctamente (modelo: {}).", list.get(0).model());
         }
-    }
-
-    /** Key de Mistral sin lanzar excepcion: env MISTRAL_API_KEY o app.ai.mistral-api-key. */
-    private String apiKeyOrNull() {
-        String envKey = System.getenv("MISTRAL_API_KEY");
-        if (envKey != null && !envKey.isBlank()) {
-            return envKey;
-        }
-        return appProperties.getAi() != null ? appProperties.getAi().getMistralApiKey() : null;
-    }
-
-    private String model() {
-        return appProperties.getAi() != null && appProperties.getAi().getMistralModel() != null
-                && !appProperties.getAi().getMistralModel().isBlank()
-                ? appProperties.getAi().getMistralModel()
-                : "mistral-large-2512";
-    }
-
-    private String url() {
-        return appProperties.getAi() != null && appProperties.getAi().getMistralUrl() != null
-                && !appProperties.getAi().getMistralUrl().isBlank()
-                ? appProperties.getAi().getMistralUrl()
-                : "https://api.mistral.ai/v1/chat/completions";
     }
 
     /** Mensaje corto para el usuario segun el codigo HTTP del proveedor. */
     private String userMessageForStatus(int status) {
         if (status == 429) return "Límite de solicitudes alcanzado. Espera unos minutos e intenta de nuevo.";
-        if (status == 401 || status == 403) return "Todas las API keys de IA fallaron o son inválidas. Contacta al administrador.";
+        if (status == 401 || status == 403) return "La API key de Gemini es inválida o no tiene permisos. Contacta al administrador.";
+        if (status == 400) return "Gemini rechazó la solicitud (revisa que la API key y el modelo sean válidos). Contacta al administrador.";
         if (status == 503) return "Servicio de IA no disponible temporalmente. Intenta más tarde.";
         return "Error del servicio de IA (HTTP " + status + "). Intenta de nuevo.";
     }
@@ -223,7 +168,7 @@ public class AiController {
         return sb.toString();
     }
 
-    /** Extrae message.content de una respuesta OpenAI/Mistral NO streaming. */
+    /** Extrae message.content de una respuesta OpenAI/Gemini NO streaming. */
     private String extractMessageContent(String json) {
         if (json == null || json.isEmpty()) return "";
         int msgIdx = json.indexOf("\"message\":");
@@ -296,7 +241,7 @@ public class AiController {
         }
     }
 
-    /** Tiempo máximo (ms) sin recibir NINGÚN dato nuevo de Mistral durante el
+    /** Tiempo máximo (ms) sin recibir NINGÚN dato nuevo de Gemini durante el
      *  streaming. Aumentado a 5 min para planes complejos con max_tokens=8192. */
         private static final int STREAM_READ_TIMEOUT_MS = 300000;
 
@@ -324,7 +269,7 @@ public class AiController {
     private void forwardStream(String messagesJson, double temperature, int maxTokens, OutputStream out) throws IOException {
         List<Provider> providers = providers();
         if (providers.isEmpty()) {
-            String msg = "No hay ninguna API key de IA configurada. Define GEMINI_API_KEYS en el .env.";
+            String msg = "No hay API key de Gemini configurada. Define GEMINI_API_KEY en el .env.";
             log.warn("[IA] {}", msg);
             writeSseError(out, msg);
             writeDoneMarker(out);
@@ -446,7 +391,7 @@ public class AiController {
     private String postNonStreaming(String messagesJson, double temperature, int maxTokens) throws IOException {
         List<Provider> providers = providers();
         if (providers.isEmpty()) {
-            throw new IOException("No hay ninguna API key de IA configurada. Define GEMINI_API_KEYS en el .env.");
+            throw new IOException("No hay API key de Gemini configurada. Define GEMINI_API_KEY en el .env.");
         }
         String lastError = "sin respuesta";
         for (int idx = 0; idx < providers.size(); idx++) {
@@ -491,6 +436,6 @@ public class AiController {
                 if (conn != null) conn.disconnect();
             }
         }
-        throw new IOException("Todas las API keys de IA fallaron (" + lastError + ")");
+        throw new IOException("Falló la petición a la IA (" + lastError + ")");
     }
 }

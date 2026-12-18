@@ -16,7 +16,7 @@
 | 2026-08-14 | `Boletin Base/BoletinBaseS++.html`, `uploads/profile-pictures/` | Actualización de plantilla base de boletines y subida de imagen de perfil de prueba. |
 | 2026-08-14 | `Frontend/src/app/grades/grades.ts`, `grades.html`, `grades.css` | Plan de Estudio no Intensivo: renderizado KaTeX preservando backslashes, título actualizado, diseño full-width, prompt IA simplificado evitando trigonometría por defecto. |
 | 2026-05-04 | `BruteForceProtection.java`, `RateLimitFilter.java`, `SecurityConfig.java` | Seguridad: Rate Limiting (100 req/min por IP con Bucket4j) y protección contra fuerza bruta (5 intentos, 15 min bloqueo). |
-| Histórico | `AiController.java`, `JwtUtil.java`, `FcmPushService.java` | Integración IA Mistral (proxy SSE), JWT + refresh tokens (7 días), Firebase FCM push notifications. |
+| Histórico | `AiController.java`, `JwtUtil.java`, `FcmPushService.java` | Integración IA Gemini (proxy SSE), JWT + refresh tokens (7 días), Firebase FCM push notifications. |
 
 ### Código Real: el pipeline de generación masiva (jobs)
 
@@ -447,7 +447,7 @@ Boletin_PRIMARIA_Grado 1º_Sebastian_Orlando_Cardona_Ruiz.pdf   402 KB
    └── Vista de grados asignados, notificaciones, acceso rápido a:
        • Mis Materias
        • Ingreso de Notas (con indicadores IH/FA/FAA)
-       • Plan de Estudio no Intensivo (IA Mistral + KaTeX)
+       • Plan de Estudio no Intensivo (IA Gemini + KaTeX)
 
 3. INGRESO DE NOTAS (/grades)
    └── Selecciona grado, salón, período desbloqueado
@@ -545,7 +545,7 @@ public ResponseEntity<?> descargarArchivoDeGeneracion(
 
 6. PLAN DE ESTUDIO (IA)
    └── Estudiante puede solicitar Plan de Estudio no Intensivo
-       └── IA Mistral genera plan personalizado con: temas a reforzar,
+       └── IA Gemini genera plan personalizado con: temas a reforzar,
            recursos (videos, lecturas, ejercicios) y fórmulas con KaTeX
 ```
 

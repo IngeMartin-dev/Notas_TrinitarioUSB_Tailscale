@@ -47,7 +47,7 @@ import { Component } from '@angular/core';
     <h4>4. COMPARTICIÓN DE INFORMACIÓN Y TERCEROS</h4>
     <p>Sus datos personales NO se venden ni se comparten con fines publicitarios. Se comparten datos puntuales con dos proveedores externos, únicamente para que la plataforma funcione:</p>
     <ul>
-      <li><strong>Mistral AI</strong> (proveedor de inteligencia artificial): cuando un docente genera un plan de estudio personalizado, se envía a este proveedor el primer nombre del estudiante, su grado, el período y los temas a reforzar — nunca el apellido completo ni las calificaciones exactas. Este proveedor no recibe usuario ni contraseña.</li>
+      <li><strong>Google (Gemini API)</strong> (proveedor de inteligencia artificial): cuando un docente genera un plan de estudio personalizado, se envía a este proveedor el primer nombre del estudiante, su grado, el período y los temas a reforzar — nunca el apellido completo ni las calificaciones exactas. Este proveedor no recibe usuario ni contraseña.</li>
       <li><strong>Firebase Cloud Messaging (Google)</strong>: si usted activa las notificaciones push, su dispositivo recibe un identificador técnico de notificación (no asociado a su nombre por Google) para poder enviarle avisos de la plataforma.</li>
       <li><strong>Tenor (Google)</strong>: si usa el buscador de GIF dentro del chat, el término que escribe se envía directamente desde su navegador a la API de Tenor para mostrarle resultados.</li>
     </ul>
