@@ -50,13 +50,13 @@ public class AiController {
 
     /**
      * Devuelve el proveedor Gemini (lista vacia si no hay key). La key se lee de
-     * la variable de entorno GEMINI_API_KEY o de app.ai.gemini-api-key (que a
-     * su vez sale del archivo .env). Se lee en cada peticion.
+     * app.ai.gemini-api-key (que sale de NOTAS_GEMINI_API_KEY en el .env). Se lee en cada peticion.
      */
     private List<Provider> providers() {
         AppProperties.Ai ai = appProperties.getAi();
-        String key = cleanKey(System.getenv("GEMINI_API_KEY"));
-        if (key.isEmpty() && ai != null) key = cleanKey(ai.getGeminiApiKey());
+        // Solo se lee app.ai.gemini-api-key (viene de NOTAS_GEMINI_API_KEY en el .env). Se evita a proposito
+        // GEMINI_API_KEY porque otras herramientas (Gemini CLI, etc.) la usan con otro valor.
+        String key = ai != null ? cleanKey(ai.getGeminiApiKey()) : "";
         if (key.isEmpty()) return List.of();
 
         String url = ai != null && ai.getGeminiUrl() != null && !ai.getGeminiUrl().isBlank()
@@ -91,7 +91,7 @@ public class AiController {
             log.warn("========================================================================");
             log.warn(" [IA] La API key de Gemini NO esta configurada.");
             log.warn(" [IA] La generacion de planes de estudio con IA NO va a funcionar.");
-            log.warn(" [IA] Define GEMINI_API_KEY=tu_key en el archivo .env");
+            log.warn(" [IA] Define NOTAS_GEMINI_API_KEY=tu_key en el archivo .env");
             log.warn("========================================================================");
         } else {
             String k = list.get(0).key();
@@ -101,7 +101,7 @@ public class AiController {
                     k.length() > 4 ? k.substring(k.length() - 4) : "????");
             if (!formatoConocido || k.length() < 30 || k.matches(".*[^A-Za-z0-9_.-].*")) {
                 log.warn("[IA] La key no tiene un formato de Gemini conocido (AIza... o AQ....) o trae espacios/comillas. "
-                        + "Revisa GEMINI_API_KEY en el .env y que no exista una variable de entorno GEMINI_API_KEY de Windows con otro valor.");
+                        + "Revisa NOTAS_GEMINI_API_KEY en el .env.");
             }
         }
     }
@@ -293,7 +293,7 @@ public class AiController {
     private void forwardStream(String messagesJson, double temperature, int maxTokens, OutputStream out) throws IOException {
         List<Provider> providers = providers();
         if (providers.isEmpty()) {
-            String msg = "No hay API key de Gemini configurada. Define GEMINI_API_KEY en el .env.";
+            String msg = "No hay API key de Gemini configurada. Define NOTAS_GEMINI_API_KEY en el .env.";
             log.warn("[IA] {}", msg);
             writeSseError(out, msg);
             writeDoneMarker(out);
@@ -415,7 +415,7 @@ public class AiController {
     private String postNonStreaming(String messagesJson, double temperature, int maxTokens) throws IOException {
         List<Provider> providers = providers();
         if (providers.isEmpty()) {
-            throw new IOException("No hay API key de Gemini configurada. Define GEMINI_API_KEY en el .env.");
+            throw new IOException("No hay API key de Gemini configurada. Define NOTAS_GEMINI_API_KEY en el .env.");
         }
         String lastError = "sin respuesta";
         for (int idx = 0; idx < providers.size(); idx++) {
