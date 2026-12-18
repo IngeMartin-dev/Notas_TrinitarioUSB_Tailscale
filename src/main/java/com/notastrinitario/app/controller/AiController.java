@@ -46,7 +46,7 @@ public class AiController {
     }
 
     /** Endpoint + modelo + API key de Gemini. */
-    private record Provider(String name, String url, String model, String key, boolean bearer) {}
+    private record Provider(String name, String url, String model, String key, boolean bearer, String reasoning) {}
 
     /**
      * Devuelve el proveedor Gemini (lista vacia si no hay key). La key se lee de
@@ -64,7 +64,8 @@ public class AiController {
                 : "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
         String model = ai != null && ai.getGeminiModel() != null && !ai.getGeminiModel().isBlank()
                 ? ai.getGeminiModel() : "gemini-3.1-flash-lite";
-        return List.of(new Provider("Gemini", url, model, key, true));
+        String reasoning = ai != null && ai.getGeminiReasoningEffort() != null ? ai.getGeminiReasoningEffort().trim() : "";
+        return List.of(new Provider("Gemini", url, model, key, true, reasoning.replaceAll("[^A-Za-z]", "")));
     }
 
     private static void applyAuth(HttpURLConnection conn, Provider p) {
@@ -207,11 +208,13 @@ public class AiController {
     }
 
     /** Cuerpo OpenAI-compatible con los mensajes ya serializados (JSON array). */
-    private String buildBody(String model, String messagesJson, double temperature, int maxTokens, boolean stream) {
-        return "{\"model\":" + jsonStr(model)
+    private String buildBody(Provider p, String messagesJson, double temperature, int maxTokens, boolean stream) {
+        return "{\"model\":" + jsonStr(p.model())
                 + ",\"messages\":" + messagesJson
                 + ",\"temperature\":" + temperature
                 + ",\"max_tokens\":" + maxTokens
+                + (p.reasoning() != null && !p.reasoning().isEmpty()
+                        ? ",\"reasoning_effort\":" + jsonStr(p.reasoning()) : "")
                 + ",\"stream\":" + stream + "}";
     }
 
@@ -302,6 +305,8 @@ public class AiController {
 
         String lastUserMsg = "La IA no devolvió contenido. Por favor intenta generar el plan de nuevo.";
         long totalBytesForwarded = 0;
+        final long t0 = System.currentTimeMillis();
+        long firstByteMs = -1;
 
         try {
             for (int idx = 0; idx < providers.size(); idx++) {
@@ -319,13 +324,15 @@ public class AiController {
                     conn.setReadTimeout(STREAM_READ_TIMEOUT_MS);
                     conn.setChunkedStreamingMode(0);
 
-                    String payload = buildBody(p.model(), messagesJson, temperature, maxTokens, true);
+                    String payload = buildBody(p, messagesJson, temperature, maxTokens, true);
                     try (OutputStream os = conn.getOutputStream()) {
                         os.write(payload.getBytes(StandardCharsets.UTF_8));
                         os.flush();
                     }
 
                     int status = conn.getResponseCode();
+                    log.info("[IA] {} ({}) respondió HTTP {} a los {} ms", p.name(), p.model(), status,
+                            System.currentTimeMillis() - t0);
                     if (status != HttpURLConnection.HTTP_OK) {
                         String body = "";
                         try (InputStream err = conn.getErrorStream()) {
@@ -342,6 +349,7 @@ public class AiController {
                     try (InputStream in = conn.getInputStream()) {
                         while ((read = in.read(buf)) != -1) {
                             if (read > 0) {
+                                if (firstByteMs < 0) firstByteMs = System.currentTimeMillis() - t0;
                                 out.write(buf, 0, read);
                                 out.flush();
                                 totalBytesForwarded += read;
@@ -350,7 +358,8 @@ public class AiController {
                     }
 
                     if (totalBytesForwarded > 0) {
-                        if (idx > 0) log.info("[IA] Respondió {} tras fallar las anteriores.", p.name());
+                        log.info("[IA] Plan generado: primer texto a los {} ms, total {} ms, {} bytes.",
+                                firstByteMs, System.currentTimeMillis() - t0, totalBytesForwarded);
                         writeDoneMarker(out);
                         return;
                     }
@@ -431,7 +440,7 @@ public class AiController {
                 conn.setConnectTimeout(30000);
                 conn.setReadTimeout(120000);
 
-                String payload = buildBody(p.model(), messagesJson, temperature, maxTokens, false);
+                String payload = buildBody(p, messagesJson, temperature, maxTokens, false);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(payload.getBytes(StandardCharsets.UTF_8));
                     os.flush();

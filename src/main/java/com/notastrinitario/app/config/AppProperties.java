@@ -63,12 +63,16 @@ public class AppProperties {
         // Gemini (endpoint compatible con OpenAI). Una sola API key.
         private String geminiApiKey;
         private String geminiModel = "gemini-3.1-flash-lite";
+        // Opcional: esfuerzo de razonamiento (p. ej. "low"). Vacio = no se envia y Gemini usa el suyo por defecto.
+        private String geminiReasoningEffort;
         private String geminiUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 
         public String getGeminiApiKey() { return geminiApiKey; }
         public void setGeminiApiKey(String geminiApiKey) { this.geminiApiKey = geminiApiKey; }
         public String getGeminiModel() { return geminiModel; }
         public void setGeminiModel(String geminiModel) { this.geminiModel = geminiModel; }
+        public String getGeminiReasoningEffort() { return geminiReasoningEffort; }
+        public void setGeminiReasoningEffort(String v) { this.geminiReasoningEffort = v; }
         public String getGeminiUrl() { return geminiUrl; }
         public void setGeminiUrl(String geminiUrl) { this.geminiUrl = geminiUrl; }
     }
