@@ -90,8 +90,9 @@ public class AiController {
             log.warn("========================================================================");
         } else {
             String k = list.get(0).key();
-            log.info("[IA] Gemini configurado (modelo: {}). Key: {} caracteres, empieza con \"AIza\": {}.",
-                    list.get(0).model(), k.length(), k.startsWith("AIza") ? "si" : "NO");
+            log.info("[IA] Gemini configurado (modelo: {}). Key: {} caracteres, empieza con \"AIza\": {}, termina en \"{}\".",
+                    list.get(0).model(), k.length(), k.startsWith("AIza") ? "si" : "NO",
+                    k.length() > 4 ? k.substring(k.length() - 4) : "????");
             if (!k.startsWith("AIza") || k.length() < 35 || k.length() > 45 || k.matches(".*[^A-Za-z0-9_-].*")) {
                 log.warn("[IA] La key NO parece una API key de Gemini valida (deberia tener ~39 caracteres, "
                         + "empezar con AIza y no tener espacios ni comillas). Revisa GEMINI_API_KEY en el .env "
