@@ -82,7 +82,7 @@ public class AiController {
                 ? ai.getGeminiUrl()
                 : "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
         String gModel = ai != null && ai.getGeminiModel() != null && !ai.getGeminiModel().isBlank()
-                ? ai.getGeminiModel() : "gemini-2.5-flash";
+                ? ai.getGeminiModel() : "gemini-3.1-flash-lite";
         int n = 1;
         for (String k : geminiKeys) {
             list.add(new Provider("Gemini #" + n++, gUrl, gModel, k));

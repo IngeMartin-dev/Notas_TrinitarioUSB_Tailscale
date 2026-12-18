@@ -67,7 +67,7 @@ public class AppProperties {
         // Gemini (endpoint compatible con OpenAI). Se aceptan VARIAS keys
         // separadas por coma; si una falla se prueba la siguiente.
         private String geminiApiKeys;
-        private String geminiModel = "gemini-2.5-flash";
+        private String geminiModel = "gemini-3.1-flash-lite";
         private String geminiUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 
         public String getGeminiApiKeys() { return geminiApiKeys; }
