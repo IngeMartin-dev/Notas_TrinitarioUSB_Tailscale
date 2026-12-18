@@ -135,14 +135,17 @@
                       }
                     </div>
 
-                    <details class="pct-labels">
-                      <summary>Nombre de cada columna ({{ actName }}1 a {{ actName }}7)</summary>
+                    <details class="pct-labels" [attr.open]="actExtraColumns.length > 0 ? '' : null">
+                      <summary>Nombre de cada columna ({{ actName }}1 a {{ actName }}{{ 7 + actExtraColumns.length }})</summary>
                       <div class="pct-labels-grid">
                         @for (n of [1,2,3,4,5,6,7]; track n) {
                           <input type="text" class="pct-name-input" [name]="'act-label-' + n" [value]="actLabelDraft[n] ?? actHeader(n)" (input)="onActLabelInput(n, $event)" (blur)="onActLabelBlur(n, $event)" maxlength="14" autocomplete="off" [attr.aria-label]="'Nombre de la columna ' + n" />
                         }
+                        @for (col of actExtraColumns; track col.id) {
+                          <input type="text" class="pct-name-input" [name]="'col-label-' + col.id" [value]="colLabelDraft[col.id] ?? colHeader(col)" (input)="onColLabelInput(col, $event)" (blur)="onColLabelBlur(col, $event)" maxlength="14" autocomplete="off" [attr.aria-label]="'Nombre de la columna ' + colHeader(col)" />
+                        }
                       </div>
-                      <p class="pct-hint">Solo cambia lo que se ve en el encabezado; por dentro siguen siendo {{ actName }}1 a {{ actName }}7 y los porcentajes no cambian.</p>
+                      <p class="pct-hint">Solo cambia lo que se ve en el encabezado; los porcentajes no cambian. Los nombres se guardan en tu cuenta para este salón y período.</p>
                     </details>
 
                     @if (pctOver) {
@@ -189,7 +192,7 @@
                     <th id="th-act6" class="percent-col" (dblclick)="showPctPanel = true" title="Doble clic para renombrar">{{ actHeader(6) }}</th>
                     <th id="th-act7" class="percent-col" (dblclick)="showPctPanel = true" title="Doble clic para renombrar">{{ actHeader(7) }}</th>
                     @for (col of gradeColumns; track col.id) {
-                      <th class="percent-col extra-col">
+                      <th class="percent-col extra-col" (dblclick)="onExtraHeaderDblClick(col)" [attr.title]="col.cat === 'act' && isTeacher() ? 'Doble clic para renombrar' : null">
                         {{ colHeader(col) }}
                         @if (isTeacher()) { <button type="button" class="col-x" (click)="removeColumn(col)" title="Quitar columna">×</button> }
                       </th>

@@ -705,7 +705,7 @@ gradesData: { [studentId: number]: { [noteIndex: number]: number | null } } = {}
             if (c.kind === 'cat') {
               cats.push({ id: c.id, name: c.name, pct: c.pct ?? null });
             } else if (c.kind === 'col') {
-              cols.push({ id: c.id, name: c.name, type: 'ACTIVIDAD', kind: 'col', cat: c.cat });
+              cols.push({ id: c.id, name: c.name, type: 'ACTIVIDAD', kind: 'col', cat: c.cat, label: c.label || undefined });
             } else {
               // Formato anterior: cada columna extra tenía nombre y % propios.
               cats.push({ id: 'cat_' + c.id, name: c.label || c.name, pct: c.pct ?? null });
@@ -813,8 +813,13 @@ gradesData: { [studentId: number]: { [noteIndex: number]: number | null } } = {}
     this.onPctsChanged(false);
   }
 
-  /** Encabezado de una columna agregada: nombre de su categoría + número ("Quiz1", "Quiz2"...). */
+  /** Encabezado de una columna agregada: el nombre que le puso el profesor, o el de siempre. */
   colHeader(col: GradeColumn): string {
+    return col.label?.trim() || this.defaultColHeader(col);
+  }
+
+  /** Encabezado automático: nombre de su categoría + número ("Quiz1", "Quiz2"..., "ACT8", "ACT9"...). */
+  private defaultColHeader(col: GradeColumn): string {
     if (col.cat === 'act') {
       // Casillas extra del grupo ACT: siguen la numeración (ACT8, ACT9...)
       const extra = this.gradeColumns.filter(c => c.cat === 'act');
@@ -824,6 +829,37 @@ gradesData: { [studentId: number]: { [noteIndex: number]: number | null } } = {}
     const same = this.gradeColumns.filter(c => c.cat === col.cat);
     const n = same.findIndex(c => c.id === col.id) + 1;
     return `${cat ? cat.name : col.name}${n}`;
+  }
+
+  /** Columnas ACT agregadas con el "+" de la tabla (ACT8, ACT9...). */
+  get actExtraColumns(): GradeColumn[] {
+    return this.gradeColumns.filter(c => c.cat === 'act');
+  }
+
+  /** Lo que se está escribiendo en la casilla de nombre de cada columna agregada. */
+  colLabelDraft: { [id: string]: string } = {};
+
+  /** Cambia solo el nombre que se VE de una columna agregada; sus notas siguen guardándose con su clave. Se guarda en el servidor (cuenta del profesor). */
+  onColLabelInput(col: GradeColumn, event: Event) {
+    // Sin llaves, comillas ni barras: el servidor lee este texto con una expresión regular.
+    const value = (event.target as HTMLInputElement).value.replace(/[{}"\\]/g, '').slice(0, 14);
+    this.colLabelDraft[col.id] = value;
+    const label = value.trim() === this.defaultColHeader(col) ? '' : value;
+    this.gradeColumns = this.gradeColumns.map(c => c.id === col.id ? { ...c, label } : c);
+    this.onPctsChanged(false);
+  }
+
+  onColLabelBlur(col: GradeColumn, event: Event) {
+    delete this.colLabelDraft[col.id];
+    const current = this.gradeColumns.find(c => c.id === col.id);
+    (event.target as HTMLInputElement).value = current ? this.colHeader(current) : '';
+  }
+
+  /** Doble clic en el encabezado de una ACT agregada: abre el panel Porcentajes para renombrarla. */
+  onExtraHeaderDblClick(col: GradeColumn) {
+    if (col.cat !== 'act' || !this.isTeacher()) return;
+    this.showPctPanel = true;
+    this.cdr.markForCheck();
   }
 
   private parsePct(raw: string): number | null {
@@ -946,7 +982,9 @@ gradesData: { [studentId: number]: { [noteIndex: number]: number | null } } = {}
         id: c.id, kind: 'cat' as const, name: c.name, type: 'ACTIVIDAD' as GradeColumnType, pct: c.pct ?? null
       })),
       ...this.gradeColumns.map(c => ({
-        id: c.id, kind: 'col' as const, name: c.name, type: 'ACTIVIDAD' as GradeColumnType, cat: c.cat
+        id: c.id, kind: 'col' as const, name: c.name, type: 'ACTIVIDAD' as GradeColumnType, cat: c.cat,
+        // Nombre que se ve en el encabezado (solo si se cambió); `name` sigue siendo la clave de las notas.
+        ...(c.label?.trim() ? { label: c.label.trim() } : {})
       }))
     ];
     this.gradeColumnConfigService.saveConfig(
