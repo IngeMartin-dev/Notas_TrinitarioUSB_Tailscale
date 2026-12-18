@@ -46,7 +46,7 @@ public class AiController {
     }
 
     /** Endpoint + modelo + API key de Gemini. */
-    private record Provider(String name, String url, String model, String key) {}
+    private record Provider(String name, String url, String model, String key, boolean bearer) {}
 
     /**
      * Devuelve el proveedor Gemini (lista vacia si no hay key). La key se lee de
@@ -64,7 +64,16 @@ public class AiController {
                 : "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
         String model = ai != null && ai.getGeminiModel() != null && !ai.getGeminiModel().isBlank()
                 ? ai.getGeminiModel() : "gemini-3.1-flash-lite";
-        return List.of(new Provider("Gemini", url, model, key));
+        // Mismo endpoint y key, dos formas de enviarla: algunas keys (formato "AQ.")
+        // solo se aceptan en la cabecera x-goog-api-key. Si la primera falla, se prueba la otra.
+        return List.of(
+                new Provider("Gemini", url, model, key, true),
+                new Provider("Gemini (x-goog-api-key)", url, model, key, false));
+    }
+
+    private static void applyAuth(HttpURLConnection conn, Provider p) {
+        if (p.bearer()) conn.setRequestProperty("Authorization", "Bearer " + p.key());
+        else conn.setRequestProperty("x-goog-api-key", p.key());
     }
 
     /** Quita espacios, saltos de linea (CRLF de Windows) y comillas que a veces quedan en el .env. */
@@ -90,13 +99,13 @@ public class AiController {
             log.warn("========================================================================");
         } else {
             String k = list.get(0).key();
-            log.info("[IA] Gemini configurado (modelo: {}). Key: {} caracteres, empieza con \"AIza\": {}, termina en \"{}\".",
-                    list.get(0).model(), k.length(), k.startsWith("AIza") ? "si" : "NO",
+            boolean formatoConocido = k.startsWith("AIza") || k.startsWith("AQ.");
+            log.info("[IA] Gemini configurado (modelo: {}). Key: {} caracteres, prefijo \"{}\", termina en \"{}\".",
+                    list.get(0).model(), k.length(), k.length() > 3 ? k.substring(0, 3) : "?",
                     k.length() > 4 ? k.substring(k.length() - 4) : "????");
-            if (!k.startsWith("AIza") || k.length() < 35 || k.length() > 45 || k.matches(".*[^A-Za-z0-9_-].*")) {
-                log.warn("[IA] La key NO parece una API key de Gemini valida (deberia tener ~39 caracteres, "
-                        + "empezar con AIza y no tener espacios ni comillas). Revisa GEMINI_API_KEY en el .env "
-                        + "y que no exista una variable de entorno GEMINI_API_KEY de Windows con otro valor.");
+            if (!formatoConocido || k.length() < 30 || k.matches(".*[^A-Za-z0-9_.-].*")) {
+                log.warn("[IA] La key no tiene un formato de Gemini conocido (AIza... o AQ....) o trae espacios/comillas. "
+                        + "Revisa GEMINI_API_KEY en el .env y que no exista una variable de entorno GEMINI_API_KEY de Windows con otro valor.");
             }
         }
     }
@@ -308,7 +317,7 @@ public class AiController {
                     conn.setRequestMethod("POST");
                     conn.setDoOutput(true);
                     conn.setRequestProperty("Content-Type", "application/json");
-                    conn.setRequestProperty("Authorization", "Bearer " + p.key());
+                    applyAuth(conn, p);
                     conn.setRequestProperty("Accept", "text/event-stream");
                     conn.setConnectTimeout(30000);
                     conn.setReadTimeout(STREAM_READ_TIMEOUT_MS);
@@ -421,7 +430,7 @@ public class AiController {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("Authorization", "Bearer " + p.key());
+                applyAuth(conn, p);
                 conn.setRequestProperty("Accept", "application/json");
                 conn.setConnectTimeout(30000);
                 conn.setReadTimeout(120000);
